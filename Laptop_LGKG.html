@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="vi"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"><title>Lương Gia KG · V28</title><meta name="theme-color" content="#F3FAFA"><script>(function(){var t='light';try{t=localStorage.getItem('lg-theme')==='dark'?'dark':'light';}catch(e){}document.documentElement.setAttribute('data-theme',t);var m=document.querySelector('meta[name=theme-color]');if(m)m.content=t==='dark'?'#06202A':'#F3FAFA';})();function lgCanon(v){if(v===null||v===undefined)return undefined;if(typeof v!=='object')return v;var o={},n=0;Object.keys(v).sort().forEach(function(k){var x=lgCanon(v[k]);if(x!==undefined){o[k]=x;n++;}});return n?o:undefined;}function lgSameDoc(a,json){try{return JSON.stringify(lgCanon(a))===JSON.stringify(lgCanon(JSON.parse(json)));}catch(e){return false;}}function lgNewest(a,b){var x=(b.date||'')+' '+(b.time||''),y=(a.date||'')+' '+(a.time||'');return x<y?-1:x>y?1:String(b.id||'').localeCompare(String(a.id||''));}</script>
+<html lang="vi"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"><title>Lương Gia KG · V29</title><script>window.LG_VERSION="Phiên bản V29 · 22/12/2026";</script><meta name="theme-color" content="#F3FAFA"><script>(function(){var t='light';try{t=localStorage.getItem('lg-theme')==='dark'?'dark':'light';}catch(e){}document.documentElement.setAttribute('data-theme',t);var m=document.querySelector('meta[name=theme-color]');if(m)m.content=t==='dark'?'#06202A':'#F3FAFA';})();function lgCanon(v){if(v===null||v===undefined)return undefined;if(typeof v!=='object')return v;var o={},n=0;Object.keys(v).sort().forEach(function(k){var x=lgCanon(v[k]);if(x!==undefined){o[k]=x;n++;}});return n?o:undefined;}function lgSameDoc(a,json){try{return JSON.stringify(lgCanon(a))===JSON.stringify(lgCanon(JSON.parse(json)));}catch(e){return false;}}function lgNewest(a,b){var x=(b.date||'')+' '+(b.time||''),y=(a.date||'')+' '+(a.time||'');return x<y?-1:x>y?1:String(b.id||'').localeCompare(String(a.id||''));}</script>
 <style>
 :root{--bg:#eceff2;--card:#fff;--ink:#14202b;--mut:#5f6c78;--line:#d9dfe5;--pri:#0a7d6e;--onpri:#fff;--warn:#b45309;--bad:#b42318;color-scheme:light dark;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
 @media(prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#0e151c;--card:#17212b;--ink:#eaf0f5;--mut:#9aa8b5;--line:#2a3945;--pri:#2fbfa8;--onpri:#06231e;--warn:#f59e0b;--bad:#f97066;color-scheme:dark}}
@@ -486,13 +486,21 @@ async function restoreOwnerData(incoming){requireOwner();return run((d,en)=>{con
 const v22Sync={pending:0,timer:null};
 function v22Badge(kind,msg){let el=document.getElementById('v22-sync');if(!el){el=document.createElement('div');el.id='v22-sync';el.setAttribute('role','status');document.body.appendChild(el);}clearTimeout(v22Sync.timer);el.className='v22-sync '+kind;el.textContent=msg;el.hidden=false;if(kind==='ok')v22Sync.timer=setTimeout(()=>{el.hidden=true;},1800);}
 window.addEventListener('beforeunload',e=>{if(v22Sync.pending>0){e.preventDefault();e.returnValue='';}});
-function run(fn){requireOwner();let error=null,local=null;const guess=RAW,ownerEnv=env(),ownerGeneration=authGeneration;
- const update=current=>{error=null;try{requireOwner();const base=current===null?guess:current;if(base===null||base===undefined)return null;local=JSON.parse(JSON.stringify(LGSpark.prepareOwner(base,fn,ownerEnv)));return local;}catch(e){error=e;local=null;return undefined;}};
+// V29: mạng ngắt giữa chừng thì tự lưu lại; mỗi lần lưu có mã riêng nên không bao giờ ghi trùng
+let lgRetryQueue=Promise.resolve();
+const lgDropped=e=>/disconnect|network/i.test(String(e&&(e.message||e.code)||''));
+function lgOnline(k){return new Promise(ok=>{const ref=db.ref('.info/connected');let done=false;const end=()=>{if(done)return;done=true;clearTimeout(t);try{ref.off('value',see);}catch(e){}setTimeout(ok,300);},see=x=>{if(x.val()===true)end();},t=setTimeout(end,k<2?4000:15000);ref.on('value',see);});}
+function run(fn){requireOwner();let error=null,local=null,landed=false;const op=Date.now().toString(36)+Math.random().toString(36).slice(2,10);const guess=RAW,ownerEnv=env(),ownerGeneration=authGeneration;
+ const update=current=>{error=null;landed=false;try{requireOwner();const base=current===null?guess:current;if(base===null||base===undefined)return null;const ops=Object.values(base.storeInfo?.ownerOps||{});if(ops.includes(op)){landed=true;return undefined;}local=JSON.parse(JSON.stringify(LGSpark.prepareOwner(base,fn,ownerEnv)));(local.storeInfo??={}).ownerOps=[...ops.slice(-19),op];return local;}catch(e){error=e;local=null;return undefined;}};
  let early=false;
- const ack=db.ref().transaction(update,undefined,!!guess).then(result=>{if(error)throw error;if(!result.committed||!result.snapshot?.val())throw Error('Chưa lưu được. Hãy kiểm tra kết nối rồi thử lại.');if(early||auth.currentUser?.uid!==OWNER_UID||ownerGeneration!==authGeneration)return null;RAW=result.snapshot.val();D=P.init(RAW);return RAW;});
+ const once=()=>db.ref().transaction(update,undefined,!!guess);
+ const ack=once().catch(e=>{if(!lgDropped(e))throw e;
+  const turn=lgRetryQueue.then(async()=>{for(let k=0;;k++){v22Badge('wait','⏳ Mạng vừa ngắt, đang lưu lại…');await lgOnline(k);try{return await once();}catch(x){if(!lgDropped(x)||k>=5)throw x;}}});
+  lgRetryQueue=turn.catch(()=>{});return turn;
+ }).then(result=>{if(error)throw error;if(!landed&&!result.committed||!result.snapshot?.val())throw Error('Chưa lưu được. Hãy kiểm tra kết nối rồi thử lại.');if(early||auth.currentUser?.uid!==OWNER_UID||ownerGeneration!==authGeneration)return null;RAW=result.snapshot.val();D=P.init(RAW);return RAW;});
  if(!error&&local&&guess&&auth.currentUser?.uid===OWNER_UID&&ownerGeneration===authGeneration){
   early=true;RAW=local;D=P.init(RAW);v22Sync.pending++;v22Badge('wait','⏳ Đang lưu lên máy chủ…');
-  ack.then(()=>{v22Sync.pending--;if(!v22Sync.pending)v22Badge('ok','✓ Đã lưu lên máy chủ');},e=>{v22Sync.pending--;v22Badge('bad','⚠ Phiếu vừa rồi CHƯA lưu được lên máy chủ ('+(e&&e.message||'mất kết nối')+'). Kiểm tra mạng rồi mở lại danh sách phiếu để chắc chắn.');if(typeof refreshOwnerAccounts==='function')refreshOwnerAccounts().then(()=>refresh()).catch(()=>{});});
+  ack.then(()=>{v22Sync.pending--;if(!v22Sync.pending)v22Badge('ok','✓ Đã lưu lên máy chủ');},e=>{v22Sync.pending--;v22Badge('bad','⚠ Phiếu vừa rồi CHƯA lưu được lên máy chủ ('+(lgDropped(e)?'mạng ngắt':e&&e.message||'mất kết nối')+'). Kiểm tra mạng rồi mở lại danh sách phiếu để chắc chắn. Bấm để ẩn.');document.getElementById('v22-sync').onclick=function(){if(this.classList.contains('bad'))this.hidden=true;};});
   return Promise.resolve(RAW);}
  return ack;}
 
@@ -574,7 +582,7 @@ function clearPrivateState(){
 function login(message=''){
  window.lgBootComplete=true;if(window.lgBootTimer)clearTimeout(window.lgBootTimer);
  $('#nav').hidden=true;$('#bar').hidden=true;$('#hb').innerHTML='';$('#ttl').textContent='Lương Gia KG';$('#sub').textContent='Đăng nhập chủ tiệm / nhân viên';
- $('#app').innerHTML='<form id="auth-form" style="max-width:440px;margin:16px auto"><label class="lbl" for="lu">Email</label><input id="lu" type="email" autocomplete="username" required placeholder="Email tài khoản của bạn"><label class="lbl" for="lp" style="margin-top:12px">Mật khẩu</label><input id="lp" type="password" autocomplete="current-password" required><p id="auth-error" role="alert" class="note" '+(message?'':'hidden')+'>'+esc(message)+'</p><button type="submit" class="go" id="lg" style="width:100%;margin-top:16px">Đăng nhập</button><p class="note">Nhân viên dùng email và mật khẩu do chủ tiệm cấp. Mỗi người dùng tài khoản riêng để lưu đúng người thao tác.</p></form>';
+ $('#app').innerHTML='<form id="auth-form" style="max-width:440px;margin:16px auto"><label class="lbl" for="lu">Email</label><input id="lu" type="email" autocomplete="username" required placeholder="Email tài khoản của bạn"><label class="lbl" for="lp" style="margin-top:12px">Mật khẩu</label><input id="lp" type="password" autocomplete="current-password" required><p id="auth-error" role="alert" class="note" '+(message?'':'hidden')+'>'+esc(message)+'</p><button type="submit" class="go" id="lg" style="width:100%;margin-top:16px">Đăng nhập</button><p class="note">Nhân viên dùng email và mật khẩu do chủ tiệm cấp. Mỗi người dùng tài khoản riêng để lưu đúng người thao tác.</p><p class="v29-version" id="v29-login-version">'+esc(window.LG_VERSION)+'</p></form>';
  $('#auth-form').onsubmit=async e=>{e.preventDefault();const button=$('#lg'),email=$('#lu').value.trim(),password=$('#lp').value;button.disabled=true;$('#auth-error').hidden=true;try{await authReady;await auth.signInWithEmailAndPassword(email,password);}catch(error){if($('#auth-error')){$('#auth-error').textContent=authMessage(error);$('#auth-error').hidden=false;}if($('#lp'))$('#lp').value='';}finally{if(button.isConnected)button.disabled=false;}};
 }
 async function logout(){++authGeneration;clearPrivateState();login();try{await auth.signOut();}catch(error){login(authMessage(error));}}
@@ -852,7 +860,7 @@ const LGWorkflow=(()=>{
  function short(id,kind){id=String(id||'');if(/^[A-Z]{2,5}-\d{5,}$/.test(id))return id;let h=2166136261;for(const c of id){h^=c.charCodeAt(0);h=Math.imul(h,16777619);}return prefix(kind||id.split(/[_-]/)[0]||'GD')+'-'+(h>>>0).toString(36).toUpperCase().slice(-5).padStart(5,'0');}
  const date=s=>/^\d{4}-\d{2}-\d{2}$/.test(s||'')?s.split('-').reverse().join('/'):s||'';
  function supplier(d,id,to='9999-12-31'){
-  const rows=d.importReceipts.filter(r=>!r.voidedAt&&r.supId===id&&r.date<=to).map(r=>({id:r.id,date:r.date,title:r.openingBalance?'Nợ đầu kỳ':'Nhập hàng',amount:Number(r.total)||0,items:r.items||[],note:r.note||''}));
+  const rows=d.importReceipts.filter(r=>!r.voidedAt&&r.supId===id&&r.date<=to).map(r=>({id:r.id,date:r.date,title:r.openingBalance?'Nợ đầu kỳ':r.returnOf?'Trả hàng nhà cung cấp':'Nhập hàng',amount:Number(r.total)||0,items:r.items||[],note:r.note||r.reason||''}));
   for(const r of LGAccounting.ledger(d).filter(r=>r.supId===id&&r.date<=to&&['chi_ncc','supplier_refund'].includes(r.type)))rows.push({id:r.id,date:r.date,title:r.kind,amount:r.type==='chi_ncc'?-r.amount:r.amount,items:[],note:r.text});
   for(const r of d.storeInfo.supplierOpeningAdjustments||[])if(!r.voidedAt&&r.supId===id&&r.date<=to)rows.push({id:r.id,date:r.date,title:'Đối chiếu nợ đầu kỳ (không chi tiền)',amount:-r.amount,items:[],note:r.reason});
   rows.sort((a,b)=>(a.date+' '+a.id).localeCompare(b.date+' '+b.id));let balance=0;for(const r of rows)r.balance=balance+=r.amount;
@@ -1016,11 +1024,11 @@ var LGReceipt=(function(){
   if(closed&&rec.date<=closed)return 'Phiếu thuộc kỳ đã khóa sổ.';
   if((d.importReceipts||[]).some(r=>!r.voidedAt&&r.returnOf===rec.id))return 'Phiếu đã có trả hàng nhà cung cấp nên không hủy được.';
   const lines=rowsOf(rec);
-  if(rec.pricedAt||lines.some(i=>i.pricedAt))return 'Phiếu đã điền giá sau khi nhập (giá vốn hàng đã bán được tính lại) nên không hủy được.';
+  if(rec.pricedAt||lines.some(i=>i.pricedAt))return 'Phiếu đã điền giá sau khi nhập (giá vốn hàng đã bán được tính lại) nên không hủy được. Dùng nút Trả hàng nhà cung cấp.';
   for(const i of lines){
    const inv=(d.inventory||[]).find(x=>x.id===i.id);
    if(!inv)return 'Mặt hàng "'+nameOf(d,i)+'" đã bị xóa khỏi kho.';
-   if(n(inv.stock)<n(i.qty))return 'Hàng "'+nameOf(d,i)+'" nhập '+i.qty+' nhưng trong kho chỉ còn '+n(inv.stock)+' (đã bán hoặc dùng sửa máy). Chỉnh kho bằng kiểm kho trước.';
+   if(n(inv.stock)<n(i.qty))return 'Hàng "'+nameOf(d,i)+'" nhập '+i.qty+' nhưng trong kho chỉ còn '+n(inv.stock)+' (đã bán hoặc dùng sửa máy) nên không hủy cả phiếu được. Phần còn trong kho thì dùng nút Trả hàng nhà cung cấp.';
   }
   return '';
  }
@@ -1154,6 +1162,90 @@ var LGQuotes=(function(){
  }
  return {all,get,rows,gross,total,state,invoiceOf,until,save,sent,lost,remove,match,link,close,words,fold};
 })();
+/* V29: phiếu nhập còn nợ theo từng nhà cung cấp + trả hàng nhà cung cấp. */
+var LGSupplier=(function(){
+ const P=LGPro,n=P.n,money=P.money,rows=r=>Object.values((r&&r.items)||{}).filter(Boolean);
+ const stamp=r=>(r.date||'')+' '+(r.time||'')+' '+(r.id||'');
+ const live=(d,id)=>(d.importReceipts||[]).filter(r=>!r.voidedAt&&(!id||r.supId===id));
+ // Số đã trả lại của một món trên phiếu gốc (món chờ giá trả thì trừ thẳng vào dòng nên không đếm)
+ function returned(d,recId,itemId){return live(d).filter(r=>r.returnOf===recId).flatMap(rows).filter(i=>i.id===itemId&&!i.pending).reduce((s,i)=>s+Math.abs(n(i.qty)),0);}
+ function lines(d,rec){return rows(rec).map(i=>{const inv=(d.inventory||[]).find(x=>x.id===i.id),left=Math.max(0,n(i.qty)-returned(d,rec.id,i.id)),stock=Math.max(0,n(inv&&inv.stock));
+  return {id:i.id,name:i.name||(inv&&inv.name)||i.id,qty:n(i.qty),left,stock,can:inv?Math.min(left,stock):0,cost:n(i.cost),pending:!!i.pending};});}
+ const balance=(d,id,to)=>LGAccounting.report(d,'1900-01-01',to).supplierBalances[id]||0;
+ // Tiền trả ghi rõ phiếu nào thì trừ phiếu đó; tiền trả chung trừ dần từ phiếu cũ nhất
+ function open(d,id,to){
+  const recs=live(d,id).filter(r=>!r.returnOf&&r.date<=to).sort((a,b)=>stamp(a).localeCompare(stamp(b))),due=new Map(recs.map(r=>[r.id,n(r.total)]));let pool=0;
+  const less=(key,v)=>{if(due.has(key))due.set(key,due.get(key)-v);else pool+=v;};
+  const back=new Map();for(const r of live(d,id))if(r.returnOf&&r.date<=to){back.set(r.id,r.returnOf);less(r.returnOf,-n(r.total));}
+  for(const e of LGAccounting.ledger(d))if(e.supId===id&&e.date<=to){if(e.type==='chi_ncc')less(e.importId,e.amount);else if(e.type==='supplier_refund')less(back.get(e.importId),-e.amount);}
+  for(const a of Object.values((d.storeInfo&&d.storeInfo.supplierOpeningAdjustments)||{}))if(a&&!a.voidedAt&&a.supId===id&&a.date<=to)pool+=n(a.amount);
+  for(const [k,v] of due)if(v<0){pool-=v;due.set(k,0);}
+  for(const [k,v] of due){if(pool<=0)break;const x=Math.min(v,pool);due.set(k,v-x);pool-=x;}
+  const total=balance(d,id,to),sum=[...due.values()].reduce((s,v)=>s+v,0);
+  return {balance:total,other:total-sum,rows:recs.filter(r=>due.get(r.id)>0||r.pendingPrice).map(r=>{const back=live(d,id).filter(x=>x.returnOf===r.id&&x.date<=to).reduce((s,x)=>s-n(x.total),0);return {rec:r,due:due.get(r.id),back,paid:n(r.total)-back-due.get(r.id),lines:lines(d,r).filter(l=>l.left>0)};}).reverse()};
+ }
+ // Các phiếu nhập còn trả được món này, mới nhất trước
+ function sources(d,itemId){return live(d).filter(r=>!r.returnOf&&!r.openingBalance).sort((a,b)=>stamp(b).localeCompare(stamp(a))).map(rec=>({rec,line:lines(d,rec).find(l=>l.id===itemId&&l.can>0)})).filter(x=>x.line);}
+ // p: {source | supId, lines:[{id,qty,cost?}], refund, account, reason}
+ function giveBack(d,p,en){
+  P.assert(en.user==='ADMIN','Chỉ chủ tiệm được trả hàng nhà cung cấp.');
+  const src=p.source?live(d).find(r=>r.id===p.source&&!r.returnOf&&!r.openingBalance):null;
+  P.assert(!p.source||src,'Không còn phiếu nhập này.');
+  const supId=src?src.supId:p.supId;P.assert((d.suppliers||[]).some(s=>s.id===supId),'Chọn nhà cung cấp.');
+  const want=(p.lines||[]).filter(l=>l.qty);P.assert(want.length,'Nhập số lượng trả cho ít nhất một món.');
+  const have=src?lines(d,src):[],closed=(d.storeInfo&&d.storeInfo.closedThrough)||'';
+  let value=0,variance=0,pend=false;const items=[];
+  for(const w of want){
+   const inv=d.inventory.find(x=>x.id===w.id);P.assert(inv,'Mặt hàng không còn trong kho.');
+   P.assert(Number.isSafeInteger(w.qty)&&w.qty>0,'Số lượng trả phải là số nguyên lớn hơn 0.');
+   P.assert(n(inv.stock)>=w.qty,'"'+inv.name+'" trong kho chỉ còn '+n(inv.stock)+'.');
+   const l=have.find(x=>x.id===w.id);
+   if(src){P.assert(l,'Món này không có trên phiếu nhập.');P.assert(w.qty<=l.left,'"'+l.name+'" trên phiếu chỉ còn '+l.left+' cái chưa trả.');}
+   const left=n(inv.stock)-w.qty;
+   if(l&&l.pending){
+    P.assert(!closed||src.date>closed,'Phiếu thuộc kỳ đã khóa sổ.');
+    const row=rows(src).find(x=>x.id===w.id);row.qty=n(row.qty)-w.qty;pend=true;
+    items.push({id:inv.id,name:inv.name,qty:-w.qty,cost:0,pending:true});inv.stock=left;continue;
+   }
+   const cost=src?l.cost:P.amount(w.cost,'Giá trả lại'),v=money(w.qty*cost),before=n(inv.stock)*n(inv.cost);
+   // Rút hàng ra theo đúng giá đã nhập, giá vốn phần còn lại tính ngược lại
+   const next=left>0?Math.max(0,money((before-v)/left)):n(inv.cost),out=before-left*next;
+   let diff=money(v-out);if(Math.abs(diff)<=left)diff=0;
+   inv.cost=next;inv.stock=left;value+=v;variance+=diff;items.push({id:inv.id,name:inv.name,qty:-w.qty,cost,outValue:money(out)});
+  }
+  const refund=n(p.refund);P.amount(refund,'Tiền hoàn');P.assert(refund<=value,'Tiền nhà cung cấp trả lại không được vượt giá trị hàng trả.');P.account(p.account,refund);
+  const due=Math.max(0,balance(d,supId,en.date));
+  P.assert(value-refund<=due,'Đang nợ nhà cung cấp này '+due.toLocaleString('vi-VN')+' đ, nên họ phải trả lại ít nhất '+(value-due).toLocaleString('vi-VN')+' đ.');
+  const reason=String(p.reason||'').trim()||'Trả hàng nhà cung cấp';
+  const rec={id:en.id('TN'),date:en.date,time:en.time,staffId:en.user,supId,total:-value,paid:0,returnOf:src?src.id:'KHO',reason,variance,items};
+  if(pend){
+   src.items=rows(src).filter(i=>n(i.qty)>0);
+   if(!src.items.length){src.items=items.map(i=>({...i,qty:-i.qty}));src.voidedAt=en.date+' '+en.time;src.voidedBy=en.user;src.voidReason='Đã trả hết hàng ('+rec.id+')';}
+   else if(!src.items.some(i=>i.pending))src.pendingPrice=false;
+  }
+  d.importReceipts.push(rec);
+  if(refund)d.cashflow.push({id:en.id('TH'),date:en.date,time:en.time,staffId:en.user,type:'supplier_refund',amount:refund,paymentAccount:p.account,supId,importId:rec.id,reason:'Nhà cung cấp hoàn tiền '+rec.id,engineVersion:3});
+  P.audit(d,en,'Trả hàng nhà cung cấp',rec.id+(src?' ← '+src.id:'')+' · '+items.map(i=>i.name+' × '+Math.abs(i.qty)).join(', '));
+  return rec;
+ }
+ function undoWhy(d,rec){
+  if(!rec||rec.voidedAt||!rec.returnOf)return 'Không còn phiếu trả hàng này.';
+  const closed=(d.storeInfo&&d.storeInfo.closedThrough)||'';if(closed&&rec.date<=closed)return 'Phiếu thuộc kỳ đã khóa sổ.';
+  if(rows(rec).some(i=>i.pending))return 'Phiếu trả có món chưa có giá nên không hoàn lại được. Nếu trả nhầm thì nhập lại món đó.';
+  if(rows(rec).some(i=>!d.inventory.some(x=>x.id===i.id)))return 'Mặt hàng đã bị xóa khỏi kho.';
+  return '';
+ }
+ function undo(d,id,en){
+  P.assert(en.user==='ADMIN','Chỉ chủ tiệm được hủy phiếu trả hàng.');
+  const rec=(d.importReceipts||[]).find(r=>r.id===id),bad=undoWhy(d,rec);P.assert(!bad,bad);
+  for(const i of rows(rec)){const inv=d.inventory.find(x=>x.id===i.id),q=Math.abs(n(i.qty)),S=Math.max(0,n(inv.stock)),v=i.outValue==null?q*n(i.cost):n(i.outValue);inv.cost=money((S*n(inv.cost)+v)/(S+q));inv.stock=n(inv.stock)+q;}
+  const at=en.date+' '+en.time;rec.voidedAt=at;rec.voidedBy=en.user;rec.voidReason='Nhập nhầm phiếu trả hàng';
+  for(const c of d.cashflow||[])if(!c.voidedAt&&c.type==='supplier_refund'&&c.importId===id){c.voidedAt=at;c.voidReason='Hủy phiếu trả hàng '+id;}
+  P.audit(d,en,'Hủy phiếu trả hàng nhà cung cấp',id);
+ }
+ return {open,lines,sources,giveBack,undo,undoWhy,balance};
+})();
+
 function LGSaveReceiptCart(d,p,en){
  const P=LGPro,C=LGCompact;P.assert(en.user==='ADMIN','Chỉ chủ cửa hàng được nhập hàng.');
  P.assert(p.token&&['purchase','recovered'].includes(p.mode),'Chọn nguồn nhập hàng.');
@@ -3240,7 +3332,7 @@ function v28Editor(focusRow=-1){
  panel(d.id?'Sửa báo giá '+d.id:'Báo giá mới',
   '<label for="v28-cust">Khách hàng</label><div class="search-row"><input id="v28-cust" list="dlC" value="'+E(d.customer)+'" placeholder="Tên hoặc số điện thoại" autocomplete="off">'+button('v28-cust-new','＋','go sm')+'</div>'+
   field('v28-title','Nội dung báo giá (ví dụ: Bộ máy tính văn phòng)',d.title)+
-  '<h3 class="v28-h3">Hàng báo giá</h3><div class="search-row"><input id="v28-find" type="search" placeholder="Tìm hàng trong kho" aria-label="Tìm hàng trong kho" autocomplete="off">'+button('v28-free','＋ Tự gõ','subbtn')+'</div><div class="list" id="v28-found" hidden></div><p class="hint">Hàng chưa có trong kho thì bấm "＋ Tự gõ". Báo giá không trừ kho, không ghi nợ.</p><div id="v28-rows"></div>'+
+  '<h3 class="v28-h3">Hàng báo giá</h3><div class="search-row"><input id="v28-find" type="search" placeholder="Tìm hàng trong kho" aria-label="Tìm hàng trong kho" autocomplete="off">'+button('v28-free','＋ Tự gõ','subbtn')+'</div><div class="list" id="v28-found" hidden></div><p class="v29-added" id="v29-added" role="status" hidden></p><p class="hint">Hàng chưa có trong kho thì bấm "＋ Tự gõ". Báo giá không trừ kho, không ghi nợ.</p><div id="v28-rows"></div>'+button('v29-next','＋ Thêm món tiếp theo','subbtn v29-next')+
   field('v28-discount','Giảm giá (đ)',d.discount?d.discount.toLocaleString('vi-VN'):'',true)+
   '<label for="v28-days">Hiệu lực (ngày, để trống nếu không ghi)</label><input id="v28-days" inputmode="numeric" value="'+(d.validDays||'')+'">'+
   '<label for="v28-note">Ghi chú cho khách (bảo hành, giao hàng, thuế…)</label><textarea id="v28-note" rows="3" style="width:100%">'+E(d.note)+'</textarea>'+
@@ -3262,8 +3354,11 @@ function v28Editor(focusRow=-1){
   else if(t.id==='ui-v28-discount'){d.discount=num(t.value);sum();}else if(t.id==='v28-days'){t.value=t.value.replace(/\D/g,'').slice(0,3);d.validDays=num(t.value);}
   else if(t.id==='v28-note')d.note=t.value;else if(t.id==='v28-hide')d.hidePrices=t.checked;};
  by('v28-cust').addEventListener('change',()=>{d.customer=by('v28-cust').value;});
+ const next=msg=>{const n=by('v29-added'),f=by('v28-find');if(msg){n.textContent=msg;n.hidden=false;}f.focus({preventScroll:true});f.closest('.search-row').previousElementSibling.scrollIntoView({block:'start'});};
+ by('v29-next').onclick=()=>next('');
+ by('v28-rows').onkeydown=e=>{if(e.key==='Enter'&&e.target.tagName==='INPUT'){e.preventDefault();next('');}};
  sheet.onclick=e=>{const a=e.target.closest('[data-v28-add]'),x=e.target.closest('[data-v28-del]');
-  if(a){const i=D.inventory.find(i=>i.id===a.dataset.v28Add),r=d.rows.find(r=>r.id===i.id);if(r)r.qty++;else d.rows.push({id:i.id,name:i.name,qty:1,price:i.price||0,warranty:'',note:''});by('v28-find').value='';found();draw();}
+  if(a){const i=D.inventory.find(i=>i.id===a.dataset.v28Add),r=d.rows.find(r=>r.id===i.id);if(r)r.qty++;else d.rows.push({id:i.id,name:i.name,qty:1,price:i.price||0,warranty:'',note:''});by('v28-find').value='';found();draw();next('✓ Đã thêm '+i.name+(r?' (SL '+r.qty+')':'')+' · '+d.rows.length+' món');}
   if(x){d.rows.splice(+x.dataset.v28Del,1);draw();}};
  by('v28-free').onclick=()=>{d.rows.push({id:'',name:by('v28-find').value.trim(),qty:1,price:0,warranty:'',note:''});by('v28-find').value='';found();draw();const k=d.rows.length-1;by('v28-rows').querySelector('[data-v28-row="'+k+'"][data-key="'+(d.rows[k].name?'price':'name')+'"]').focus();};
  by('v28-cust-new').onclick=()=>{newCust(id=>{d.customer=cl(D.customers.find(c=>c.id===id));setTimeout(()=>v28Editor(),150);});const no=by('fno'),f=no&&no.onclick;if(no)no.onclick=()=>{f();v28Editor();};};
@@ -3423,6 +3518,93 @@ if(v28HomeTab){const base=v28HomeTab[2];v28HomeTab[2]=function(){base.apply(this
   b.type='button';b.id='v28-home';b.className='v28-home';b.innerHTML='<span class="v26-act-ic"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3h9l4 4v14H6z"/><path d="M14 3v5h5M9.5 12.5h6M9.5 16.5h6"/></svg></span><span><b>Báo giá</b><small>'+(n?n+' báo giá đang chờ khách chốt':'Soạn báo giá, xuất PDF gửi khách')+'</small></span><i aria-hidden="true">›</i>';
   b.onclick=()=>{reportSub='quotes';v28Filter='open';go('reports');};acts.after(b);
  }catch(e){console.error(e);}};}
+
+// ================= V29: Bảng kê nhà cung cấp chỉ phần còn nợ, trả hàng nhà cung cấp =================
+const v29Sup=id=>D.suppliers.find(s=>s.id===id)||{id,name:id||'Chưa rõ nhà cung cấp'};
+const v29OldStatement=supplierStatement,v29OldPrint=printSupplier;
+const v29DocBtn=(rec,label)=>'<button type="button" class="subbtn" data-doc-type="import" data-doc-category="import" data-doc-id="'+E(rec.id)+'" data-doc-date="'+E(rec.date)+'">'+label+'</button>';
+const v29Seg=(mode,count)=>'<div class="seg v29-seg" role="group" aria-label="Chọn bảng kê"><button type="button" id="v29-open" aria-pressed="'+(mode==='open')+'">Còn nợ ('+count+')</button><button type="button" id="v29-all" aria-pressed="'+(mode==='all')+'">Toàn bộ lịch sử</button></div>';
+const v29WireSeg=id=>{by('v29-open').onclick=()=>supplierStatement(id,'open');by('v29-all').onclick=()=>supplierStatement(id,'all');};
+supplierStatement=function(id,mode='open'){
+ try{
+  const s=v29Sup(id),m=LGSupplier.open(D,id,today());
+  if(mode==='all'){v29OldStatement(id);const p=by('supplier-print');if(p){p.insertAdjacentHTML('beforebegin',v29Seg('all',m.rows.length));v29WireSeg(id);}return;}
+  panel('Công nợ · '+s.name,v29Seg('open',m.rows.length)+
+   '<div class="v29-total"><small>Còn nợ nhà cung cấp</small><b>'+M(m.balance)+'</b></div>'+
+   m.rows.map(({rec:r,due,paid,back,lines})=>'<section class="v29-doc"><div class="v29-head"><span><b>'+E(vnDate(r.date))+'</b> · '+E(short(r.id))+(r.openingBalance?' · Nợ đầu kỳ':'')+'</span><b class="v29-due">'+(due>0?M(due):'Chờ giá')+'</b></div>'+
+     lines.map(l=>'<div class="v29-line"><span>'+E(l.name)+'<small>SL '+l.left+' × '+(l.pending?'chờ giá':M(l.cost))+'</small></span><b>'+(l.pending?'Chờ giá':M(l.left*l.cost))+'</b></div>').join('')+
+     (r.note?'<p class="hint">'+E(r.note)+'</p>':'')+
+     (paid>0?'<p class="hint">Tiền hàng '+M(Number(r.total)-back)+' · đã trả '+M(paid)+' · còn nợ '+M(due)+'</p>':'')+
+     (r.openingBalance?'':'<div class="wide-row">'+(lines.some(l=>l.can>0)?'<button type="button" class="subbtn" data-v29-return="'+E(r.id)+'">Trả hàng</button>':'')+(r.pendingPrice?'<button type="button" class="subbtn" data-v29-price="'+E(r.id)+'">Điền giá / sửa / hủy</button>':v29DocBtn(r,'Sửa / hủy phiếu'))+'</div>')+'</section>').join('')+
+   (m.rows.length?'':'<p class="empty">Không còn phiếu nào nợ nhà cung cấp này.</p>')+
+   (m.other?'<p class="note">'+(m.other>0?'Khoản nợ chưa gắn với phiếu nào: ':'Tiền đã trả dư: ')+M(Math.abs(m.other))+'</p>':'')+
+   (m.rows.length?'<p class="hint">Tiền trả chung không ghi rõ phiếu thì trừ dần từ phiếu cũ nhất.</p>'+button('v29-print','In bảng kê còn nợ / Lưu PDF','subbtn'):''));
+  v29WireSeg(id);if(by('v29-print'))by('v29-print').onclick=()=>v29Print(s,m);
+  by('sheet').onclick=e=>{const r=e.target.closest('[data-v29-return]'),p=e.target.closest('[data-v29-price]');if(r)return v29Return(r.dataset.v29Return,()=>supplierStatement(id));if(p)return v26PricePanel(p.dataset.v29Price);if(e.target.closest('[data-doc-type="import"]'))openDocument(e);};
+ }catch(e){toast(e.message);}
+};
+// Bảng in: dùng lại khung in cũ, chỉ thay các dòng bằng phiếu còn nợ
+function v29Print(s,m){
+ let run0=0;const rows=m.rows.slice().reverse().map(x=>({id:x.rec.id,date:x.rec.date,title:(x.rec.openingBalance?'Nợ đầu kỳ':'Nhập hàng')+(x.paid>0?' (đã trả '+M(x.paid)+')':''),note:x.rec.note||'',items:x.lines.map(l=>({id:l.id,name:l.name,qty:l.left,cost:l.cost,pending:l.pending})),amount:x.due,balance:run0+=x.due}));
+ if(m.other)rows.push({id:'',date:today(),title:m.other>0?'Khoản nợ chưa gắn với phiếu':'Tiền đã trả dư',note:'',items:[],amount:m.other,balance:run0+=m.other});
+ v29OldPrint(s,{rows,balance:m.balance});
+ const f=by('supplier-frame');f.srcdoc=f.srcdoc.replace('BẢNG KÊ CÔNG NỢ NHÀ CUNG CẤP','BẢNG KÊ PHIẾU NHẬP CÒN NỢ').replace('<th>Phát sinh</th><th>Dư nợ</th>','<th>Còn nợ</th><th>Cộng dồn</th>').replace('Số âm: trả tiền / giảm nợ. Số dư chuyển sang không có chi tiết món hàng sẽ được ghi rõ. ','Chỉ gồm các phiếu chưa trả hết tiền. ');
+}
+
+// ---- Trả hàng: theo phiếu nhập (recId) hoặc không rõ phiếu (itemId) ----
+function v29Return(recId,done,itemId=''){
+ const rec=recId?D.importReceipts.find(r=>r.id===recId&&!r.voidedAt):null,inv=itemId&&D.inventory.find(i=>i.id===itemId);
+ if(recId?!rec:!inv)return toast('Không còn phiếu hoặc mặt hàng này.');
+ const L=rec?LGSupplier.lines(D,rec).filter(l=>l.left>0):[{id:inv.id,name:inv.name,left:inv.stock,can:inv.stock,stock:inv.stock,cost:Number(inv.cost)||0}];
+ let edited=false;
+ panel(rec?'Trả hàng · phiếu '+short(rec.id):'Trả hàng nhà cung cấp',
+  (rec?'<p class="v28-meta"><b>'+E(v29Sup(rec.supId).name)+'</b> · nhập '+E(vnDate(rec.date))+'</p>':select('v29-sup','Trả cho nhà cung cấp',[['','Chọn nhà cung cấp'],...D.suppliers.map(s=>[s.id,s.name])],''))+
+  L.map((l,k)=>'<div class="v26-price-line v29-row"><strong>'+E(l.name)+'</strong><small>'+(rec?'Trên phiếu còn '+l.left+' · ':'')+'Trong kho '+l.stock+(rec?' · '+(l.pending?'chờ giá':'giá nhập '+M(l.cost)):'')+'</small>'+
+   (l.can>0?'<div class="v29-qty"><label>Số lượng trả<input type="number" inputmode="numeric" min="0" max="'+l.can+'" step="1" data-v29-q="'+k+'" value="'+(L.length===1&&l.can===1?1:'')+'" placeholder="0"></label>'+(rec?'<button type="button" class="subbtn" data-v29-max="'+k+'">Trả hết '+l.can+'</button>':'<label>Giá trả lại / cái<input inputmode="numeric" data-money="1" id="v29-cost" value="'+l.cost.toLocaleString('vi-VN')+'"></label>')+'</div>':'<p class="hint">Đã bán hoặc dùng hết, không còn trong kho để trả.</p>')+'</div>').join('')+
+  '<p class="note" id="v29-sum" role="status"></p>'+
+  '<div id="v29-money">'+select('v29-how','Tiền hàng trả lại tính sao',[['debt','Trừ vào nợ nhà cung cấp'],['cash','Họ trả lại tiền mặt'],['bank','Họ chuyển khoản lại']],'debt')+'<div id="v29-refund-box" hidden>'+field('v29-refund','Số tiền họ trả lại (đ)','',true)+'</div></div>'+
+  field('v29-reason','Lý do (ví dụ: hàng lỗi, giao nhầm)','')+
+  '<div class="wide-row">'+button('v29-save','Lưu phiếu trả hàng')+button('v29-back','Quay lại','subbtn')+'</div>');
+ const sheet=by('sheet'),how=by('ui-v29-how'),refund=by('ui-v29-refund'),supId=()=>rec?rec.supId:by('ui-v29-sup').value;
+ const read=()=>L.map((l,k)=>{const el=sheet.querySelector('[data-v29-q="'+k+'"]');return {id:l.id,qty:el?Number(el.value)||0:0,cost:rec?l.cost:num(by('v29-cost').value),pending:l.pending};});
+ const calc=()=>{
+  const r=read(),value=r.reduce((s,x)=>s+(x.pending?0:x.qty*x.cost),0),due=supId()?Math.max(0,LGSupplier.balance(D,supId(),today())):0,need=Math.max(0,value-due);
+  by('v29-money').hidden=!value;by('v29-refund-box').hidden=how.value==='debt';
+  if(how.value!=='debt'&&!edited)refund.value=(need||value).toLocaleString('vi-VN');
+  const back=!value||how.value==='debt'?0:num(refund.value);
+  by('v29-sum').innerHTML=!r.some(x=>x.qty)?'Nhập số lượng muốn trả.':'Giá trị hàng trả: <b>'+M(value)+'</b>'+(r.some(x=>x.qty&&x.pending)?'<br>Món chờ giá chỉ trừ kho và bỏ khỏi phiếu, không tính tiền.':'')+(value?(supId()?'<br>Đang nợ '+M(due)+(back?' · họ trả lại '+M(back):'')+(value-back>due?'<br><b>Nợ không đủ để trừ, họ phải trả lại ít nhất '+M(need)+'. Chọn tiền mặt hoặc chuyển khoản.</b>':' → còn nợ '+M(due-(value-back))):''):'');
+  return {r,value,back};
+ };
+ sheet.oninput=e=>{by('ui-detail-error').textContent='';if(e.target.dataset.money)mf(e.target);if(e.target===refund)edited=true;calc();};
+ how.onchange=()=>{edited=false;calc();};if(!rec)by('ui-v29-sup').onchange=calc;
+ sheet.onclick=e=>{const b=e.target.closest('[data-v29-max]');if(b){sheet.querySelector('[data-v29-q="'+b.dataset.v29Max+'"]').value=L[+b.dataset.v29Max].can;calc();}};
+ const leave=()=>done?done():closePanel();by('v29-back').onclick=leave;
+ by('v29-save').onclick=async()=>{const b=by('v29-save');b.disabled=true;try{const {r,back}=calc(),payload={source:recId||'',supId:supId(),lines:r.map(({id,qty,cost})=>({id,qty,cost})),refund:back,account:back?how.value:'',reason:value('v29-reason')};let out;
+   await run((d,en)=>{out=LGSupplier.giveBack(d,P.clone(payload),en);});toast('Đã lưu phiếu trả hàng '+short(out.id)+'. Kho đã trừ.');leave();
+  }catch(x){v28Fail(x);b.disabled=false;}};
+ calc();
+}
+function v29ReturnItem(id){
+ const it=D.inventory.find(i=>i.id===id);if(!it)return;const src=LGSupplier.sources(D,id),again=()=>v29ReturnItem(id);
+ if(!(Number(it.stock)>0))return toast('Món này trong kho đã hết, không còn để trả.');
+ panel('Trả hàng · '+it.name,'<p class="note">Trong kho còn '+E(it.stock)+'. '+(src.length?'Chọn phiếu nhập của món cần trả:':'Món này không có phiếu nhập trên phần mềm (hàng có sẵn từ trước).')+'</p><div class="list">'+
+  src.map(({rec,line})=>'<button type="button" class="add" data-v29-src="'+E(rec.id)+'"><span>'+E(v29Sup(rec.supId).name)+'<small>'+E(vnDate(rec.date)+' · '+short(rec.id)+' · còn '+line.left)+'</small></span><b>'+(line.pending?'Chờ giá':M(line.cost))+'</b></button>').join('')+'</div>'+
+  '<div class="wide-row">'+button('v29-free','Trả không theo phiếu nhập','subbtn')+button('v29-item','Quay lại','subbtn')+'</div>');
+ by('v29-free').onclick=()=>v29Return('',null,id);by('v29-item').onclick=()=>itemEditor(id);
+ by('sheet').onclick=e=>{const b=e.target.closest('[data-v29-src]');if(b)v29Return(b.dataset.v29Src,null);};
+}
+const v29ItemEditor=itemEditor;
+itemEditor=function(id){v29ItemEditor.apply(this,arguments);const at=by('ie-del');if(!at||!adm())return;at.insertAdjacentHTML('beforebegin',button('v29-item-return','Trả hàng nhà cung cấp','subbtn v29-wide'));by('v29-item-return').onclick=()=>v29ReturnItem(id);};
+const v29AddButtons=v27AddButtons;
+v27AddButtons=function(id){
+ v29AddButtons.apply(this,arguments);if(!adm())return;
+ const box=by('v27-actions'),rec=v27Rec(id);
+ if(box&&rec&&!by('v29-doc-return')&&LGSupplier.lines(D,rec).some(l=>l.can>0)){box.insertAdjacentHTML('afterbegin','<div class="wide-row">'+button('v29-doc-return','Trả hàng nhà cung cấp','subbtn')+'</div>');by('v29-doc-return').onclick=()=>v29Return(id,null);}
+ const back=D.importReceipts.find(r=>r.id===id&&r.returnOf&&!r.voidedAt),pn=by('sheet').querySelector('.panel');
+ if(back&&pn&&!by('v29-undo')){const bad=LGSupplier.undoWhy(D,back);pn.insertAdjacentHTML('beforeend',bad?'<p class="note">'+E(bad)+'</p>':'<div class="wide-row">'+button('v29-undo','Hủy phiếu trả này (nhập nhầm)','subbtn v27-danger')+'</div>');
+  if(!bad){let armed=false;by('v29-undo').onclick=async()=>{const b=by('v29-undo');if(!armed){armed=true;b.textContent='Bấm lại để hủy: hàng về kho, nợ như cũ';return;}b.disabled=true;try{await run((d,en)=>LGSupplier.undo(d,id,en));toast('Đã hủy phiếu trả hàng.');closePanel();}catch(x){v28Fail(x);b.disabled=false;}};}}
+};
+const v29Config=config;config=function(){v29Config.apply(this,arguments);if(!by('v29-version'))by('app').insertAdjacentHTML('beforeend','<p class="v29-version" id="v29-version">'+E(window.LG_VERSION)+'</p>');};
 
 })();
 
@@ -4297,4 +4479,13 @@ body:has(#bar:not([hidden])) #toast{bottom:calc(160px + env(safe-area-inset-bott
 .v28-from{display:flex;align-items:center;gap:10px;margin:0 0 10px}.v28-from span{flex:1}
 @media(max-width:560px){#cust-history-sections.v28-four{grid-template-columns:repeat(2,minmax(0,1fr))}}
 .v28-card>span>span{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+</style><style id="v29">.v29-version{text-align:center;color:var(--mut,#5A6E77);font-size:.9rem;margin:18px 0 4px}
+.v29-seg{margin:12px 0}
+.v29-total{display:flex;justify-content:space-between;align-items:center;gap:10px;background:var(--soft);border-radius:12px;padding:12px 14px;margin:0 0 12px}.v29-total b{font-size:1.3rem;color:var(--pri)}
+.v29-doc{border:1px solid var(--line);border-radius:12px;padding:12px 14px;margin:0 0 12px}.v29-head{display:flex;justify-content:space-between;gap:10px;align-items:baseline}.v29-due{color:var(--bad);white-space:nowrap}
+.v29-line{display:flex;justify-content:space-between;gap:12px;padding:8px 0;border-top:1px solid var(--line);margin-top:8px}.v29-line small{display:block;opacity:.75}.v29-line b{white-space:nowrap;font-weight:600}.v29-line+.v29-line{margin-top:0}
+.v29-row small{display:block}.v29-qty{display:grid;grid-template-columns:1fr 1fr;gap:10px;align-items:end;margin-top:8px}.v29-qty .subbtn{min-height:46px}
+#sheet .v29-wide{width:100%;margin-top:10px}
+.v29-added{margin:8px 0 0;color:var(--income);font-weight:600}.v29-next{width:100%;margin:4px 0 12px}
+.v22-sync.bad{cursor:pointer}
 </style></body></html>
